@@ -1,0 +1,57 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "GitHub environment to deploy"
+        required: true
+        default: "production"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-images:
+    runs-on: ubuntu-latest
+    outputs:
+      web_image: ${{ steps.images.outputs.web_image }}
+      worker_image: ${{ steps.images.outputs.worker_image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: eu-central-1
+      - uses: aws-actions/amazon-ecr-login@v2
+      - id: images
+        run: |
+          WEB_IMAGE="${{ secrets.WEB_ECR_REPOSITORY_URL }}:${{ github.sha }}"
+          WORKER_IMAGE="${{ secrets.WORKER_ECR_REPOSITORY_URL }}:${{ github.sha }}"
+          docker build -f apps/web/Dockerfile -t "$WEB_IMAGE" .
+          docker build -f apps/worker/Dockerfile -t "$WORKER_IMAGE" .
+          docker push "$WEB_IMAGE"
+          docker push "$WORKER_IMAGE"
+          echo "web_image=$WEB_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "worker_image=$WORKER_IMAGE" >> "$GITHUB_OUTPUT"
+
+  terraform-apply:
+    needs: build-images
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: eu-central-1
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.3
+      - run: terraform init
+      - run: terraform plan -out=tfplan -var "web_image=${{ needs.build-images.outputs.web_image }}" -var "worker_image=${{ needs.build-images.outputs.worker_image }}" -var "db_password=${{ secrets.DB_PASSWORD }}" -var "cognito_domain_prefix=${{ secrets.COGNITO_DOMAIN_PREFIX }}" -var "app_url=${{ vars.APP_URL }}"
+      - run: terraform apply -auto-approve tfplan

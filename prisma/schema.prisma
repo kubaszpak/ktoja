@@ -1,0 +1,86 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ImportStatus {
+  uploaded
+  queued
+  processing
+  completed
+  failed
+}
+
+model User {
+  id                String             @id @default(cuid())
+  cognitoSubject    String             @unique
+  email             String
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  importJobs        ImportJob[]
+  watchEvents       WatchEvent[]
+  interests         Interest[]
+  analysisSnapshots AnalysisSnapshot[]
+}
+
+model ImportJob {
+  id          String       @id @default(cuid())
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status      ImportStatus @default(uploaded)
+  s3Key       String
+  error       String?
+  eventCount  Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  completedAt DateTime?
+  watchEvents WatchEvent[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+model WatchEvent {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importJobId String
+  importJob   ImportJob @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  title       String
+  channel     String?
+  url         String?
+  watchedAt   DateTime
+  createdAt   DateTime  @default(now())
+
+  @@unique([userId, title, channel, watchedAt])
+  @@index([userId, watchedAt])
+  @@index([importJobId])
+}
+
+model Interest {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  score      Float
+  confidence Float
+  evidence   Json
+  createdAt  DateTime @default(now())
+
+  @@index([userId, score])
+}
+
+model AnalysisSnapshot {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importJobId String
+  summary     Json
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
